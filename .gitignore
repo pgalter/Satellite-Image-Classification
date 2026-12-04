@@ -1,5 +1,4 @@
 # Downloaded data and all generated artifacts stay local.
-eurosat/data/
 eurosat/splits/
 eurosat/results/
 eurosat/logs/
