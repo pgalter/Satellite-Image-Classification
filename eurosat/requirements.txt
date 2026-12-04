@@ -14,3 +14,4 @@ matplotlib==3.10.7
 opencv-python-headless==5.0.0.93
 pillow==11.0.0
 joblib==1.5.1
+
