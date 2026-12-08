@@ -4,9 +4,9 @@
 
 """
 Downloads:
-- Sentinel-2 summer 2017 RGB imagery
+- Sentinel-2 summer 2018 RGB imagery
 - Sentinel-2 summer 2025 RGB imagery
-- Landsat 8 summer 2017 surface temperature
+- Landsat 8 summer 2018 surface temperature
 - Landsat 8 summer 2025 surface temperature
 - Surface temperature difference map
 - 64x64 RGB PNG patches for the existing EuroSAT CNN
@@ -27,6 +27,7 @@ from PIL import Image
 """
 varaibles / parameters
 """
+REFLECTANCE_MAX = 0.275   #  RGB stretch: 2750 / 10000 maps to full white
 
 EE_PROJECT_ID = "climate-barcelona"
 
@@ -386,10 +387,10 @@ def create_cnn_patches(image_path: Path, year: int, region_name: str, tile_id: s
                 patch[~patch_valid] = fill_values
 
                 # keep reflectance values within the expected zero-to-one range
-                patch = np.clip(patch, 0.0, 1.0)
+                patch = np.clip(patch / REFLECTANCE_MAX, 0.0, 1.0)
 
                 # convert reflectance values to 8-bit rgb pixels
-                patch = (patch * 255).round().astype(np.uint8)
+                patch = np.round(patch * 255).astype(np.uint8)
 
                 # create a filename that with the region, year and patch position
                 filename = f"{region_name}_{year}_{tile_id}_row{row:04d}_col{col:04d}.png"
@@ -452,13 +453,13 @@ def export_if_missing(make_image, output_file: Path, scale: int, region: ee.Geom
     print(f"[saved] {output_file}")
 
 
-def make_temperature_difference(file_2017: Path, file_2025: Path, out_file: Path):
-    """2025 -2017 temperature, computed locally from the two downloaded rasters."""
+def make_temperature_difference(file_2018: Path, file_2025: Path, out_file: Path):
+    """2025 -2018 temperature, computed locally from the two downloaded rasters."""
     if out_file.exists():
         print(f"skip {out_file.name} already exists")
         return
 
-    with rasterio.open(file_2017) as a, rasterio.open(file_2025) as b:
+    with rasterio.open(file_2018) as a, rasterio.open(file_2025) as b:
         t15 = a.read(1)
         t25 = b.read(1)
         profile = a.profile
@@ -470,6 +471,7 @@ def make_temperature_difference(file_2017: Path, file_2025: Path, out_file: Path
     with rasterio.open(out_file, "w", **profile) as dst:
         dst.write(diff, 1)
     print(f"saved {out_file}")
+
 
 
 
@@ -523,6 +525,8 @@ for region_name, region in STUDY_AREAS.items():
                 region_dir / f"sentinel2_{year}_{tile_id}.tif",
                 year, region_name, tile_id,
             )
+
+
 
 
 
