@@ -392,8 +392,11 @@ def create_cnn_patches(image_path: Path, year: int, region_name: str, tile_id: s
                 # convert reflectance values to 8-bit rgb pixels
                 patch = np.round(patch * 255).astype(np.uint8)
 
-                # create a filename that with the region, year and patch position
-                filename = f"{region_name}_{year}_{tile_id}_row{row:04d}_col{col:04d}.png"
+                # top-left corner of the patch in map coordinates (EPSG:25831, metres)
+                x_min, y_max = src.transform * (col, row)
+
+                filename = (f"{region_name}_{year}_{tile_id}_row{row:04d}_col{col:04d}"
+                            f"_x{int(round(x_min))}_y{int(round(y_max))}.png")
                 Image.fromarray(patch).save(year_folder / filename)   # mode="RGB" is deprecated, not needed
 
                 number_created += 1
@@ -507,7 +510,7 @@ for region_name, region in STUDY_AREAS.items():
         export_if_missing(
             lambda: get_landsat_composite(year, region).unmask(NODATA),
             temperature_files[year],
-            scale=100,
+            scale=640,
             region=region,
         )
 
