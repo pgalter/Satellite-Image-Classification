@@ -1,28 +1,38 @@
+import numpy as np
 import torch as torch
 import torch.nn as nn
 from torchvision import models
 from torchvision import transforms
+
 from PIL import Image
+
 from pathlib import Path
 import os, os.path
 
+import rasterio
+
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+
 PATH = Path(__file__).resolve().parents[1]
-PATH_MODEL = PATH / "results" / "runs" / "resnet50-imagenet-r224-tf80-s0.pt"
+PATH_MODEL = PATH / "results" / "runs" / "resnet50-imagenet-r224-tf80-s0.zip"
 # we'll use resnet since it's the one that's done the best in the test data
-PATH_DATA = PATH / "data" / "climate_extension_10km" / "cnn_patches" / "barcelona" / "2018"
-PATH_TRY = PATH / "data" / "EuroSAT_RGB" / "AnnualCrop"
+
+PATH_TEMP = PATH / "data" / "climate_extension_10km"
+PATH_IMG = PATH_TEMP / "cnn_patches"
 
 CLASSES = [
     "AnnualCrop",
+    "Forest",
     "HerbaceousVegetation",
-    "Residential",
     "Highway",
     "Industrial",
     "Pasture",
     "PermanentCrop",
+    "Residential",
     "River",
     "SeaLake",
-    "Forest",
 ]
 
 city_classes = ["Residential", "Highway", "Industrial"]
@@ -37,7 +47,7 @@ for c in CLASSES:
     else:
         green_index.append(CLASSES.index(c))
 
-thing = torch.load(PATH_MODEL)
+thing = torch.load(PATH_MODEL, map_location = "cpu", weights_only = False)
 
 n_classes = 10
 
@@ -47,39 +57,90 @@ model.fc = nn.Linear(model.fc.in_features, n_classes)
 
 model.load_state_dict(state_dict = thing["state_dict"])
 
-images = []
-for f in os.listdir(PATH_TRY):
-    ext = os.path.splitext(f)[1]
-    images.append(Image.open(os.path.join(PATH_TRY,f)))
+transformation = transforms.Compose([
+    transforms.ToTensor(),
+    transforms.Resize((224, 224)),
+    transforms.Normalize(mean = thing["mean"], std = thing["std"]),
+])
 
-transform = transforms.ToTensor()
+dataset = {os.listdir(PATH_IMG)[i]: [] for i in range(len(os.listdir(PATH_IMG)))}
 
-for i in range(len(images)):
-    images[i] = transform(images[i])
+for i in range(len(os.listdir(PATH_IMG))):
+    NEW_PATH = PATH_IMG / os.listdir(PATH_IMG)[i] / "2018"
+    PATH_TEMP_CITY = PATH_TEMP / os.listdir(PATH_IMG)[i] / "temperature_change_2025_minus_2018.tif"
 
-image_tensor = torch.stack(images) # there's a missing dimension so we transform the whole vector into a torch object
+    print(f"\n\nAnalysing the images from {os.listdir(PATH_IMG)[i].capitalize()}... \n")
 
-model.eval()
+    with rasterio.open(PATH_TEMP_CITY) as src:
+        diff = src.read(1)          # 2D float32 array, roughly 100 x 100 (10 km at 100 m)
+        nodata = src.nodata         # -9999.0
+        transform = src.transform   # pixel <-> coordinate mapping
+        crs = src.crs               # EPSG:25831 (metres)
+        bounds = src.bounds         # left, bottom, right, top
 
-with torch.no_grad():
-    logits = model(image_tensor)
-    probabilities = torch.softmax(logits, dim = 1)
+        dx = src.res[0]
+        dy = src.res[1]
 
-city_probs = []
-green_probs = []
-pred_class = []
+    diff = np.where(diff == nodata, np.nan, diff)
 
-for a in probabilities:
-    # city_probs.append(sum(a[city_index]))
-    # green_probs.append(sum(a[green_index]))
-    pred_class.append(CLASSES[a.argmax()])
+    x0 = bounds[0]
+    y0 = bounds[3]
 
-# print(city_probs)
-# print(green_probs)
+    images = []
+    images_temp_diff = []
 
-for c in CLASSES:
-    number = 0
-    for a in pred_class:
-        if a == c:
-            number += 1
-    print(f"{c}: {number}")
+    green_probs = []
+    pred_class = []
+
+    for f in os.listdir(NEW_PATH):
+        images.append(Image.open(os.path.join(NEW_PATH, f)))
+        images_temp_diff.append(diff[int((y0 - int(f[-11:-4]))/dy)][int((int(f[-19:-13]) - x0)/dx)])
+
+    for j in range(len(images)):
+        images[j] = transformation(images[j])
+
+    image_tensor = torch.stack(images) # there's a missing dimension so we transform the whole vector into a torch object
+
+    model.eval()
+
+    with torch.no_grad():
+        logits = model(image_tensor)
+        probabilities = torch.softmax(logits, dim = 1)
+
+    for a in probabilities:
+        green_probs.append(sum(a[green_index]))
+        pred_class.append(CLASSES[a.argmax()])
+
+    for c in CLASSES:
+        a = 0
+        for p in pred_class:
+            if p == c:
+                a += 1
+        if a > 0:
+            print(f"{c}: {a}")
+
+    print("\nMean change:", np.nanmean(diff), "°C")
+
+    dataset[os.listdir(PATH_IMG)[i]] = list(zip(green_probs, images_temp_diff))
+
+
+green_per_data = []
+temp_data = []
+
+for d in dataset:
+    for a in dataset[d]:
+        green_per_data.append(a[0].numpy())
+        temp_data.append(a[1])
+
+r = np.corrcoef(green_per_data, temp_data)
+
+print(r)
+
+
+sns.set_theme(style = "whitegrid")
+fig, ax = plt.subplots()
+
+sns.regplot(x = green_per_data, y = temp_data)
+ax.set(title = "Correlation between greenery and temperature increase", xlabel = "Green %", ylabel = "Difference in temperature")
+
+plt.show()
