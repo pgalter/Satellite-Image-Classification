@@ -1,3 +1,4 @@
+import rasterio
 import numpy as np
 import torch as torch
 import torch.nn as nn
@@ -9,10 +10,13 @@ from PIL import Image
 from pathlib import Path
 import os, os.path
 
-import rasterio
-
 import matplotlib.pyplot as plt
 import seaborn as sns
+import pandas as pd
+import statsmodels.formula.api as smf
+from scipy.stats import pearsonr
+import re
+from rasterio.transform import rowcol
 
 
 PATH = Path(__file__).resolve().parents[1]
@@ -65,6 +69,7 @@ transformation = transforms.Compose([
 
 dataset = {os.listdir(PATH_IMG)[i]: [] for i in range(len(os.listdir(PATH_IMG)))}
 
+
 for i in range(len(os.listdir(PATH_IMG))):
     NEW_PATH = PATH_IMG / os.listdir(PATH_IMG)[i] / "2018"
     PATH_TEMP_CITY = PATH_TEMP / os.listdir(PATH_IMG)[i] / "temperature_change_2025_minus_2018.tif"
@@ -93,8 +98,22 @@ for i in range(len(os.listdir(PATH_IMG))):
     pred_class = []
 
     for f in os.listdir(NEW_PATH):
+
+        temp_change = diff[int((y0 - int(f[-11:-4]))/dy)][int((int(f[-19:-13]) - x0)/dx)]
+
+        # skip invalid temperature observations
+        if not np.isfinite(temp_change):
+            continue
+
         images.append(Image.open(os.path.join(NEW_PATH, f)))
-        images_temp_diff.append(diff[int((y0 - int(f[-11:-4]))/dy)][int((int(f[-19:-13]) - x0)/dx)])
+        images_temp_diff.append(temp_change)
+
+    print(f"Valid observations: {len(images)}")
+    print(f"Discarded observations: {len(os.listdir(NEW_PATH)) - len(images)}")
+    
+    #stop if it was all invalid observations
+    if not images:
+        continue
 
     for j in range(len(images)):
         images[j] = transformation(images[j])
@@ -123,7 +142,6 @@ for i in range(len(os.listdir(PATH_IMG))):
 
     dataset[os.listdir(PATH_IMG)[i]] = list(zip(green_probs, images_temp_diff))
 
-
 green_per_data = []
 temp_data = []
 
@@ -144,3 +162,92 @@ sns.regplot(x = green_per_data, y = temp_data)
 ax.set(title = "Correlation between greenery and temperature increase", xlabel = "Green %", ylabel = "Difference in temperature")
 
 plt.show()
+
+#calculating the correlation for each region:
+
+# dataframe containing both regions
+records = []
+
+for region, observations in dataset.items():
+    for prob, temp in observations:
+        records.append({
+            "Region": region.capitalize(),
+            "NonUrban": float(prob),
+            "TemperatureChange": temp
+        })
+
+df = pd.DataFrame(records)
+df = df.replace([np.inf, -np.inf], np.nan).dropna()
+
+# overall correlation and p-value
+r, p = pearsonr(df["NonUrban"], df["TemperatureChange"])
+
+print("\nCombined dataset:")
+print(f"Correlation: {r:.4f}")
+print(f"R-squared: {r**2:.4f}")
+print(f"P-value: {p:.4e}")
+
+# correlation separately for each region
+for region, group in df.groupby("Region"):
+
+    r, p = pearsonr(group["NonUrban"], group["TemperatureChange"])
+
+    print(f"\n{region}:")
+    print(f"Sample size: {len(group)}")
+    print(f"Correlation: {r:.4f}")
+    print(f"R-squared: {r**2:.4f}")
+    print(f"P-value: {p:.4e}")
+
+#plot
+#each region separately
+fig, ax = plt.subplots(figsize=(8, 6))
+
+for region, group in df.groupby("Region"):
+    sns.regplot(
+        data=group,
+        x="NonUrban",
+        y="TemperatureChange",
+        label=region,
+        ci=None,
+        scatter_kws={"alpha": 0.5},
+        ax=ax
+    )
+
+# combined regression line
+sns.regplot(
+    data=df,
+    x="NonUrban",
+    y="TemperatureChange",
+    scatter=False,
+    ci=None,
+    color="black",
+    line_kws={"linestyle": "--"},
+    label="Combined trend",
+    ax=ax
+)
+
+ax.set(
+    title="Land cover and surface temperature change",
+    xlabel="Non-urban classification probability",
+    ylabel="Temperature change (°C)",
+    xlim=(0, 1)
+)
+
+ax.legend()
+plt.tight_layout()
+plt.show()
+
+
+#control for the geographical region:
+
+# Multiple linear regression controlling for region
+regression = smf.ols(
+    "TemperatureChange ~ NonUrban + C(Region)",
+    data=df
+).fit()
+
+print("\nRegression controlling for geographical region:")
+print("Regression coefficients:")
+print(regression.params)
+
+print(f"R-squared: {regression.rsquared:.4f}")

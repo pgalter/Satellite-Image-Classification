@@ -1,16 +1,12 @@
-#paula, to download data needed for the extention
-# paula create environment and add imports necessary for ...
-
-
 """
-Downloads:
+Downloading and preprocessing the following datasets:
 - Sentinel-2 summer 2018 RGB imagery
 - Sentinel-2 summer 2025 RGB imagery
 - Landsat 8 summer 2018 surface temperature
 - Landsat 8 summer 2025 surface temperature
 - Surface temperature difference map
 - 64x64 RGB PNG patches for the existing EuroSAT CNN
-
+    
 to run:
     python scripts/04_download_small_area.py
 """
